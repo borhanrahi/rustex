@@ -115,13 +115,13 @@ The reference's filter box accepts a small query language: `size>100M`, `modifie
 `/^IMG_\d+/`, `"quoted phrase"`, `a | b` / `OR`, `-draft` / `NOT`, and parentheses. The whole
 expression can be saved as a **smart folder** in the sidebar.
 
-- [ ] Parser module (pure, unit-tested) for the query language; shared by the filter, search and
+- [x] Parser module (pure, unit-tested) for the query language; shared by the filter, search and
       smart folders
-- [ ] Value types: size with units, relative dates (`<7d`), extensions, kind buckets, tags, globs,
+- [x] Value types: size with units, relative dates (`<7d`), extensions, kind buckets, tags, globs,
       regex, quoted phrases, boolean operators, parentheses
 - [ ] Query error hints (inline, never a silent empty list)
 - [ ] Save current filter as smart folder; sidebar section; edit/delete
-- [ ] Fuzzy matcher for type-to-filter (case-insensitive, subsequence scoring)
+- [x] Fuzzy matcher for type-to-filter (case-insensitive, subsequence scoring)
 
 ### 2.4 File operations, undo, archives, conversion — 🟡 good base
 
@@ -233,9 +233,9 @@ projects, `Ctrl+K`/`Ctrl+O` find.
 
 RustEx has tabs/panes/sessions/shelf/tags. Gaps:
 
-- [ ] Reopen closed tab
+- [x] Reopen closed tab
 - [ ] Split right / split below as explicit commands (if not already bound)
-- [ ] Copy path as quoted / as posix / as name variants in the copy submenu
+- [x] Copy path as quoted / as posix / as name variants in the copy submenu
 - [ ] "Click an item by its letters" (type the first letters, a small overlay chooses)
 - [ ] Layouts: save/apply named window arrangements (panels, tabs, sizes) — distinct from sessions
 - [ ] Marks (a separate temporary marker set from tags) — optional
@@ -328,11 +328,11 @@ field, slider, finder, cards, dialogs, toast/notice, button kinds.
 ### 2.14 Keyboard-first polish — 🟡 partial
 
 - [ ] Every action reachable from the palette with its shortcut shown
-- [ ] Palette ranking (exact, prefix, word start, subsequence) + recent boost
+- [x] Palette ranking (exact, prefix, word start, subsequence) + recent boost
 - [ ] Menus/filter boxes accept type-to-filter
 - [ ] `Menu`/`Shift+F10` opens the item context menu
 - [ ] `Shift+click` multi-column sort (secondary key)
-- [ ] `Ctrl+Shift+C` copy quoted path
+- [x] `Ctrl+Shift+C` copy quoted path
 
 ### 2.15 Platforms — ❌ Windows-only today (per README it builds elsewhere)
 

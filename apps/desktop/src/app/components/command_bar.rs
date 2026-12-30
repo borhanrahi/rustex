@@ -155,6 +155,17 @@ impl ExplorerApp {
                             cx.listener(|this, _: &ClickEvent, _, cx| this.open_quick_search(cx)),
                         )
                         .tooltip(ui::tooltip("Search everything · Alt Space")),
+                )
+                .child(
+                    ui::icon_button("copy-path", icons::COPY, false)
+                        .on_click(cx.listener(|this, _: &ClickEvent, _, cx| {
+                            let path = this
+                                .selected_entry()
+                                .map(|entry| entry.path.clone())
+                                .unwrap_or_else(|| this.current_path());
+                            this.copy_path(path, cx);
+                        }))
+                        .tooltip(ui::tooltip("Copy path")),
                 );
         }
         bar =
