@@ -7,9 +7,11 @@
 pub mod apps;
 pub mod drive;
 pub mod entry;
+pub mod fuzzy;
 pub mod location;
 pub mod nameindex;
 pub mod organize;
+pub mod query;
 pub mod rename;
 pub mod startup;
 pub mod treemap;

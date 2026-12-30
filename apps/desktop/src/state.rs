@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use dfe_core::query::Filter;
 use dfe_core::{DirListing, DriveInfo, EntryInfo, EntryKind, Location};
 use dfe_vfs::{
     ArchiveVfs, LocalVfs, NetworkVfs, RecycleVfs, VfsProvider, home_path, is_archive_path,
@@ -791,14 +792,14 @@ pub fn visible_entries(
     let Some(listing) = listing else {
         return Vec::new();
     };
-    let needle = filter.trim().to_lowercase();
+    let query = Filter::parse(filter);
     // One lowercase key per entry, not two allocations per comparison: a
     // 20k-entry folder sorts dozens of times while it streams in.
     let mut entries: Vec<(EntryInfo, String)> = listing
         .entries
         .iter()
         .filter(|entry| show_hidden || !entry.hidden)
-        .filter(|entry| needle.is_empty() || entry.name.to_lowercase().contains(&needle))
+        .filter(|entry| query.matches(entry))
         .map(|entry| (entry.clone(), entry.name.to_lowercase()))
         .collect();
 
