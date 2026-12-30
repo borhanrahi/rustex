@@ -67,6 +67,7 @@ enum PaletteCommand {
     AddToShelf,
     ToggleShelf,
     ClearShelf,
+    ReopenTab,
 }
 
 #[derive(Clone)]
@@ -75,6 +76,12 @@ pub(crate) struct PaletteItem {
     hint: String,
     icon: &'static [u8],
     command: PaletteCommand,
+}
+
+#[derive(Clone)]
+struct ClosedTab {
+    path: String,
+    page: AppPage,
 }
 
 #[derive(Clone)]
@@ -105,6 +112,8 @@ pub(crate) struct TabDrag {
 pub(crate) enum RecycleConfirm {
     Purge,
     Empty,
+    /// Delete the selection without the Recycle Bin.
+    Permanent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -289,6 +298,7 @@ pub(crate) enum ContextSubmenu {
     Archive,
     SendTo,
     New,
+    CopyAs,
 }
 
 /// The searchable language picker opened from Settings.
@@ -347,7 +357,13 @@ enum ContextAction {
     Purge,
     EmptyRecycle,
     CopyPath,
+    CopyPathQuoted,
+    CopyPathPosix,
+    CopyPathName,
     Reveal,
+    OpenNewWindow,
+    TerminalHere,
+    DeletePermanent,
     Extract,
     PlayMedia,
     AddToZip,
@@ -454,6 +470,8 @@ pub struct ExplorerApp {
     wipe_task: Option<Task<()>>,
     recycle_task: Option<Task<()>>,
     recycle_confirm: Option<RecycleConfirm>,
+    /// Tabs closed in this window, newest last, so they can be reopened.
+    closed_tabs: Vec<ClosedTab>,
     details_open: bool,
     palette_open: bool,
     palette_query: String,
@@ -747,6 +765,7 @@ impl ExplorerApp {
             wipe_task: None,
             recycle_task: None,
             recycle_confirm: None,
+            closed_tabs: Vec::new(),
             details_open: false,
             palette_open: false,
             palette_query: String::new(),
@@ -1650,6 +1669,18 @@ impl ExplorerApp {
         cx.notify();
     }
 
+    /// Bring back the tab closed most recently, at its folder and page.
+    fn reopen_closed_tab(&mut self, cx: &mut Context<Self>) {
+        let Some(closed) = self.closed_tabs.pop() else {
+            self.notice = Some("No closed tab to reopen".to_string());
+            cx.notify();
+            return;
+        };
+        self.new_tab(cx);
+        self.navigate(closed.path, cx);
+        self.set_page(closed.page, cx);
+    }
+
     fn new_tab(&mut self, cx: &mut Context<Self>) {
         let path = self.current_path();
         let mut tab = Tab::new(path);
@@ -1667,10 +1698,21 @@ impl ExplorerApp {
     }
 
     fn close_tab(&mut self, index: usize, cx: &mut Context<Self>) {
-        let pane = self.pane_mut();
-        if pane.tabs.len() <= 1 || index >= pane.tabs.len() {
+        if self.pane().tabs.len() <= 1 || index >= self.pane().tabs.len() {
             return;
         }
+        let closed = self
+            .pane()
+            .tabs
+            .get(index)
+            .map(|tab| (tab.current_path().to_string(), tab.page));
+        if let Some((path, page)) = closed {
+            if self.closed_tabs.len() >= 10 {
+                self.closed_tabs.remove(0);
+            }
+            self.closed_tabs.push(ClosedTab { path, page });
+        }
+        let pane = self.pane_mut();
         pane.tabs.remove(index);
         if index < pane.active {
             pane.active -= 1;

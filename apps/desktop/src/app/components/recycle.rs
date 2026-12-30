@@ -1,5 +1,7 @@
 //! Recycle Bin actions: restore, purge and empty.
 
+use std::path::Path;
+
 use gpui::{
     AppContext, ClickEvent, Context, Div, FontWeight, ParentElement, Stateful,
     StatefulInteractiveElement, Styled, div, prelude::*, px, rgb, rgba,
@@ -57,13 +59,68 @@ impl ExplorerApp {
         cx.notify();
     }
 
+    /// Ask before deleting the selection without going through the bin.
+    pub(crate) fn request_permanent_delete(&mut self, cx: &mut Context<Self>) {
+        if self.pane().selection.is_empty() {
+            return;
+        }
+        if self.recycle_view() {
+            self.request_purge_selection(cx);
+            return;
+        }
+        if self.read_only_here(cx) {
+            return;
+        }
+        self.recycle_confirm = Some(RecycleConfirm::Permanent);
+        cx.notify();
+    }
+
     /// Run whichever destructive action the prompt is asking about.
     pub(crate) fn confirm_recycle(&mut self, cx: &mut Context<Self>) {
         match self.recycle_confirm.take() {
             Some(RecycleConfirm::Purge) => self.purge_selection(cx),
             Some(RecycleConfirm::Empty) => self.empty_recycle_now(cx),
+            Some(RecycleConfirm::Permanent) => self.delete_permanently_now(cx),
             None => {}
         }
+    }
+
+    /// Delete the selected files and folders for good, after the prompt.
+    fn delete_permanently_now(&mut self, cx: &mut Context<Self>) {
+        let paths = self.pane().selection.clone();
+        if paths.is_empty() {
+            return;
+        }
+        let index = self.selected_index().unwrap_or(0);
+        let mut deleted = 0usize;
+        let mut failed = 0usize;
+        let mut first_error = String::new();
+        for path in &paths {
+            match dfe_vfs::remove_path(Path::new(path)) {
+                Ok(()) => deleted += 1,
+                Err(error) => {
+                    failed += 1;
+                    if first_error.is_empty() {
+                        first_error = error.to_string();
+                    }
+                }
+            }
+        }
+        self.scan_cache.clear();
+        let _ = self.tab_mut().load();
+        self.refresh_visible();
+        let left = self.pane().visible.len();
+        if left == 0 {
+            self.clear_selection();
+        } else {
+            self.select_only(index.min(left - 1));
+        }
+        self.notice = Some(if failed == 0 {
+            format!("Deleted {deleted} item(s) permanently")
+        } else {
+            format!("Deleted {deleted}, {failed} failed: {first_error}")
+        });
+        cx.notify();
     }
 
     pub(crate) fn dismiss_recycle_confirm(&mut self, cx: &mut Context<Self>) {
@@ -77,6 +134,18 @@ impl ExplorerApp {
         };
         let (title, body, action) = match kind {
             RecycleConfirm::Purge => {
+                let count = self.pane().selection.len();
+                (
+                    if count == 1 {
+                        "Delete this item permanently?".to_string()
+                    } else {
+                        format!("Delete {count} items permanently?")
+                    },
+                    "It will not go to the Recycle Bin and cannot be recovered.".to_string(),
+                    "Delete permanently",
+                )
+            }
+            RecycleConfirm::Permanent => {
                 let count = self.pane().selection.len();
                 (
                     if count == 1 {

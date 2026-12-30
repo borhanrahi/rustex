@@ -93,6 +93,44 @@ impl ExplorerApp {
                     .unwrap_or_else(|| self.current_path());
                 self.copy_path(path, cx);
             }
+            ContextAction::CopyPathQuoted => {
+                let path = self
+                    .selected_entry()
+                    .map(|entry| entry.path.clone())
+                    .unwrap_or_else(|| self.current_path());
+                self.copy_path(format!("\"{path}\""), cx);
+            }
+            ContextAction::CopyPathPosix => {
+                let path = self
+                    .selected_entry()
+                    .map(|entry| entry.path.clone())
+                    .unwrap_or_else(|| self.current_path());
+                self.copy_path(path.replace('\\', "/"), cx);
+            }
+            ContextAction::CopyPathName => {
+                let name = self
+                    .selected_entry()
+                    .map(|entry| entry.name.clone())
+                    .unwrap_or_else(|| self.current_path());
+                self.copy_path(name, cx);
+            }
+            ContextAction::OpenNewWindow => {
+                let path = self
+                    .selected_entry()
+                    .filter(|entry| Path::new(&entry.path).is_dir())
+                    .map(|entry| entry.path.clone())
+                    .unwrap_or_else(|| self.current_path());
+                self.open_new_window_at(path, cx);
+            }
+            ContextAction::TerminalHere => {
+                let path = self
+                    .selected_entry()
+                    .filter(|entry| Path::new(&entry.path).is_dir())
+                    .map(|entry| entry.path.clone())
+                    .unwrap_or_else(|| self.current_path());
+                self.open_terminal_at_path(path, cx);
+            }
+            ContextAction::DeletePermanent => self.request_permanent_delete(cx),
             ContextAction::Reveal => {
                 if let Some(entry) = self.selected_entry() {
                     let path = entry.path.clone();
@@ -233,6 +271,29 @@ impl ExplorerApp {
                 }
             }
             ContextAction::CopyPath => self.copy_path(target, cx),
+            ContextAction::CopyPathQuoted => self.copy_path(format!("\"{target}\""), cx),
+            ContextAction::CopyPathPosix => self.copy_path(target.replace('\\', "/"), cx),
+            ContextAction::CopyPathName => {
+                let name = Path::new(&target)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().to_string())
+                    .unwrap_or_else(|| target.clone());
+                self.copy_path(name, cx);
+            }
+            ContextAction::OpenNewWindow => {
+                self.open_new_window_at(if is_dir { target } else { parent }, cx);
+            }
+            ContextAction::TerminalHere => {
+                self.open_terminal_at_path(if is_dir { target } else { parent }, cx);
+            }
+            ContextAction::DeletePermanent => {
+                self.navigate(parent, cx);
+                self.pane_mut().selection = vec![target];
+                self.pane_mut().anchor = None;
+                self.set_page(AppPage::Explorer, cx);
+                self.refresh_visible();
+                self.request_permanent_delete(cx);
+            }
             ContextAction::Reveal => self.reveal_in_new_tab(target, cx),
             ContextAction::Extract => self.extract_target(target, cx),
             ContextAction::PlayMedia => self.open_media_file(target, cx),
@@ -495,6 +556,59 @@ impl ExplorerApp {
             })
     }
 
+    /// The "Copy as" flyout: plain path, quoted path, POSIX slashes and the
+    /// bare file name.
+    fn context_copy_as_parent(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let open = self
+            .context_menu
+            .as_ref()
+            .is_some_and(|menu| menu.submenu == Some(ContextSubmenu::CopyAs));
+        let mut items = Vec::new();
+        if open {
+            items.push(self.context_flyout_item(
+                "ctx-copyas",
+                "Path",
+                icons::COPY,
+                None,
+                ContextAction::CopyPath,
+                cx,
+            ));
+            items.push(self.context_flyout_item(
+                "ctx-copyas",
+                "Quoted path",
+                icons::COPY,
+                Some("Ctrl Shift C"),
+                ContextAction::CopyPathQuoted,
+                cx,
+            ));
+            items.push(self.context_flyout_item(
+                "ctx-copyas",
+                "Path with /",
+                icons::COPY,
+                None,
+                ContextAction::CopyPathPosix,
+                cx,
+            ));
+            items.push(self.context_flyout_item(
+                "ctx-copyas",
+                "File name",
+                icons::COPY,
+                None,
+                ContextAction::CopyPathName,
+                cx,
+            ));
+        }
+        self.context_submenu_parent(
+            ContextSubmenu::CopyAs,
+            "ctx-copyas",
+            "Copy as",
+            icons::COPY,
+            open,
+            items,
+            cx,
+        )
+    }
+
     /// The "Send to" flyout: the same entries Explorer shows, read from the
     /// user's SendTo folder.
     fn context_sendto_parent(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -688,6 +802,12 @@ impl ExplorerApp {
             } else {
                 self.can_extract()
             };
+            let is_folder = if let Some(target) = menu.target.as_deref() {
+                Path::new(target).is_dir()
+            } else {
+                self.selected_entry()
+                    .is_some_and(|entry| entry.kind == dfe_core::EntryKind::Directory)
+            };
             panel = panel
                 .child(self.context_item(
                     "Open",
@@ -724,6 +844,23 @@ impl ExplorerApp {
                     Some("space"),
                     cx,
                 ));
+            if is_folder {
+                panel = panel
+                    .child(self.context_item(
+                        "Open in new window",
+                        icons::APP_WINDOW,
+                        ContextAction::OpenNewWindow,
+                        Some("Ctrl Shift O"),
+                        cx,
+                    ))
+                    .child(self.context_item(
+                        "Open terminal here",
+                        icons::TERMINAL,
+                        ContextAction::TerminalHere,
+                        None,
+                        cx,
+                    ));
+            }
             if self.can_play_selected_media() {
                 panel = panel.child(self.context_item(
                     "Play in Media Engine",
@@ -853,14 +990,15 @@ impl ExplorerApp {
                     Some("Del"),
                     cx,
                 ))
-                .child(menu_divider())
                 .child(self.context_item(
-                    "Copy path",
-                    icons::COPY,
-                    ContextAction::CopyPath,
-                    None,
+                    "Delete permanently",
+                    icons::TRASH_2,
+                    ContextAction::DeletePermanent,
+                    Some("Shift Del"),
                     cx,
                 ))
+                .child(menu_divider())
+                .child(self.context_copy_as_parent(cx))
                 .child(self.context_item(
                     "Properties",
                     icons::INFO,

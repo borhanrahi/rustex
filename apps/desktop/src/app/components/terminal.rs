@@ -107,6 +107,20 @@ impl ExplorerApp {
         }
     }
 
+    /// Open the terminal page in a specific folder (from a folder's context menu).
+    pub(crate) fn open_terminal_at_path(&mut self, path: String, cx: &mut Context<Self>) {
+        let shell = self.terminal.shell;
+        self.set_page(AppPage::Terminal, cx);
+        if self.terminal.session.is_none()
+            || self.terminal.cwd != path
+            || self.terminal.shell != shell
+        {
+            self.start_terminal(shell, path, cx);
+        } else {
+            cx.notify();
+        }
+    }
+
     /// (Re)start the shell, dropping the old session and its reader.
     fn start_terminal(&mut self, shell: Shell, cwd: String, cx: &mut Context<Self>) {
         self.terminal.generation = self.terminal.generation.wrapping_add(1);

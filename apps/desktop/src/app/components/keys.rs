@@ -569,6 +569,10 @@ impl ExplorerApp {
             }
             match key {
                 "n" if modifiers.shift => self.new_folder(cx),
+                "r" if modifiers.shift => {
+                    self.reopen_closed_tab(cx);
+                    return;
+                }
                 "t" if modifiers.shift => self.open_terminal(cx),
                 "d" if modifiers.shift => self.open_disk_usage(cx),
                 "u" if modifiers.shift => self.open_uninstaller(cx),
@@ -592,8 +596,11 @@ impl ExplorerApp {
                     return;
                 }
                 "c" if modifiers.shift => {
-                    let path = self.current_path();
-                    self.copy_path(path, cx);
+                    let path = self
+                        .selected_entry()
+                        .map(|entry| entry.path.clone())
+                        .unwrap_or_else(|| self.current_path());
+                    self.copy_path(format!("\"{path}\""), cx);
                 }
                 "c" => self.copy_selection(false, cx),
                 "x" => self.copy_selection(true, cx),
@@ -675,6 +682,7 @@ impl ExplorerApp {
             }
             "f2" => self.begin_rename(cx),
             "f5" => self.refresh(cx),
+            "delete" if modifiers.shift => self.request_permanent_delete(cx),
             "delete" => self.delete_selected(cx),
             _ => {
                 if !mod_key {

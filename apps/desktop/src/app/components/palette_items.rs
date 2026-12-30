@@ -52,6 +52,12 @@ impl ExplorerApp {
             command: PaletteCommand::CloseTab,
         });
         items.push(PaletteItem {
+            label: "Reopen closed tab".into(),
+            hint: "Ctrl Shift R".into(),
+            icon: icons::ROTATE_CW,
+            command: PaletteCommand::ReopenTab,
+        });
+        items.push(PaletteItem {
             label: "Refresh folder".into(),
             hint: "F5".into(),
             icon: icons::ROTATE_CW,
@@ -284,16 +290,26 @@ impl ExplorerApp {
     }
 
     pub(crate) fn filtered_palette(&self) -> Vec<PaletteItem> {
-        let query = self.palette_query.trim().to_lowercase();
-        self.palette_items()
+        let query = self.palette_query.trim();
+        if query.is_empty() {
+            return self.palette_items();
+        }
+        // Best match first; a hit in the shortcut hint counts, but below a
+        // hit in the label itself.
+        let mut scored: Vec<(i32, usize, PaletteItem)> = self
+            .palette_items()
             .into_iter()
-            .filter(|item| {
-                query.is_empty()
-                    || format!("{} {}", item.label, item.hint)
-                        .to_lowercase()
-                        .contains(&query)
+            .enumerate()
+            .filter_map(|(order, item)| {
+                let label = dfe_core::fuzzy::fuzzy_score(&item.label, query);
+                let hint = dfe_core::fuzzy::fuzzy_score(&item.hint, query).map(|score| score - 40);
+                label
+                    .max(hint)
+                    .map(|score| (score, order, item))
             })
-            .collect()
+            .collect();
+        scored.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        scored.into_iter().map(|(_, _, item)| item).collect()
     }
 
     pub(crate) fn run_palette(&mut self, cx: &mut Context<Self>) {
@@ -369,6 +385,7 @@ impl ExplorerApp {
                 PaletteCommand::AddToShelf => self.shelf_add_selection(cx),
                 PaletteCommand::ToggleShelf => self.toggle_shelf(cx),
                 PaletteCommand::ClearShelf => self.shelf_clear(cx),
+                PaletteCommand::ReopenTab => self.reopen_closed_tab(cx),
             }
         }
         self.palette_open = false;

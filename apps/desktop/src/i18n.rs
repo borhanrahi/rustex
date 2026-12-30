@@ -136,11 +136,6 @@ pub fn id() -> &'static str {
     language().id
 }
 
-/// The English name of the current language.
-pub fn label() -> &'static str {
-    language().label
-}
-
 /// The current language's own name.
 pub fn native() -> &'static str {
     language().native
