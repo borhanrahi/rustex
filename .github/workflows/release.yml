@@ -262,7 +262,9 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" dist/* --clobber
           else
-            gh release create "$TAG" dist/* --generate-notes --target "$GITHUB_SHA"
+            # publish-macos may have created the release at the same moment.
+            gh release create "$TAG" dist/* --generate-notes --target "$GITHUB_SHA" \
+              || gh release upload "$TAG" dist/* --clobber
           fi
 
       # Keep only the 5 newest releases. Older releases and their tags are removed.
@@ -315,7 +317,9 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${dmgs[@]}" --clobber
           else
-            gh release create "$TAG" "${dmgs[@]}" --generate-notes --target "$GITHUB_SHA"
+            # publish may have created the release at the same moment.
+            gh release create "$TAG" "${dmgs[@]}" --generate-notes --target "$GITHUB_SHA" \
+              || gh release upload "$TAG" "${dmgs[@]}" --clobber
           fi
           # The checksum list published with the rest of the release has no
           # dmg line yet: download what is on the release and rewrite it.
