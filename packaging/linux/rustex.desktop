@@ -5,6 +5,6 @@ Comment=Native file explorer, disk analyzer and media hub
 Exec=rustex %F
 Icon=rustex
 Terminal=false
-Categories=System;FileManager;Utility;
+Categories=System;FileTools;FileManager;
 MimeType=inode/directory;
 StartupNotify=true

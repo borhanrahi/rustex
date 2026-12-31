@@ -109,10 +109,16 @@ install -m644 "$ICON" "$STAGE/$APP/$APP.svg"
 tar -C "$STAGE" -czf "$OUT/${APP}-linux-x64.tar.gz" "$APP"
 
 # --- .AppImage ---------------------------------------------------------------
+# An AppImage has to run on any distro, so the libraries the window stack needs
+# (xkbcommon, xcb, wayland, fontconfig, freetype, ...) travel inside it. Only
+# the C runtime and the graphics driver stack stay on the host: the loader has
+# a single copy of glibc, and GL/EGL/Vulkan only work with the machine's own
+# kernel driver.
 TOOL_DIR="$TMP/tool"
-mkdir -p "$TOOL_DIR" "$TMP/AppDir/usr/bin" "$TMP/AppDir/usr/share/applications" \
-    "$TMP/AppDir/usr/share/icons/hicolor/scalable/apps" "$TMP/AppDir/usr/share/metainfo"
 APPDIR="$TMP/AppDir"
+mkdir -p "$TOOL_DIR" "$APPDIR/usr/bin" "$APPDIR/usr/lib" "$APPDIR/usr/lib/vulkan" \
+    "$APPDIR/usr/share/applications" \
+    "$APPDIR/usr/share/icons/hicolor/scalable/apps" "$APPDIR/usr/share/metainfo"
 install -m755 "$BIN" "$APPDIR/usr/bin/$APP"
 install -m644 "$DESKTOP" "$APPDIR/$APP.desktop"
 # AppStream looks for the launchable desktop file under usr/share/applications.
@@ -122,7 +128,70 @@ install -m644 "$APPDATA" "$APPDIR/usr/share/metainfo/$APPDATA_NAME"
 # .DirIcon must be a real raster icon, not a renamed SVG copy.
 install -m644 "$PNG_ICON" "$APPDIR/.DirIcon"
 install -m644 "$PNG_ICON" "$APPDIR/$APP.png"
-ln -sf "usr/bin/$APP" "$APPDIR/AppRun"
+
+# Copy a shared library under the SONAME the loader asks for.
+bundle_lib() {
+    local DEST="${2:-$APPDIR/usr/lib}"
+    local NAME
+    NAME="$(basename "$1")"
+    if [ ! -e "$DEST/$NAME" ] ; then
+        cp -L "$1" "$DEST/$NAME"
+    fi
+}
+
+# What stays on the host: the C runtime and everything on the AppImage
+# project's excludelist (the GPU drivers, X11 and the xcb core, fontconfig and
+# freetype, libgcc, and the libraries that only exist together with them).
+# Bundling those breaks on the machine's own driver stack and the AppImage
+# lint rejects them.
+HOST_LIB_RE='^(ld-linux|ld-musl|linux-vdso|libanl|libBrokenLocale|libcidn|libc\.so|libcom_err|libdl\.so|libdrm|libEGL|libexpat|libfontconfig|libfreetype|libfribidi|libgbm|libgcc_s|libglapi|libGL|libgmp|libgpg-error|libharfbuzz|libICE|libjack|libm\.so|libmvec|libnss_|libpipewire|libpthread|libresolv|librt|libSM|libstdc\+\+|libthread_db|libusb-1\.0|libutil|libuuid|libwayland-client|libX11|libXau|libxcb|libXdmcp|libz\.so)'
+while read -r LIB ; do
+    if [ -z "$LIB" ] ; then continue ; fi
+    if [[ "$(basename "$LIB")" =~ $HOST_LIB_RE ]] ; then continue ; fi
+    bundle_lib "$LIB"
+done < <(ldd "$APPDIR/usr/bin/$APP" | awk '/=> \// { print $3 }' | sort -u)
+
+# Libraries opened at runtime rather than linked against do not show up in
+# ldd's output, so bundle those by name when the build machine has them.
+for LIBNAME in libxkbcommon.so.0 libxkbcommon-x11.so.0 \
+               libwayland-egl.so.1 libwayland-cursor.so.0 \
+               libxcursor.so.1 libxrandr.so.2 libxi.so.6 libxfixes.so.3 \
+               libXrender.so.1 ; do
+    LIB="$(ldconfig -p | awk -v n="$LIBNAME" '$1 == n { print $4 ; exit }')"
+    if [ -n "$LIB" ] && [ -f "$LIB" ] ; then
+        bundle_lib "$LIB"
+    fi
+done
+
+# The Vulkan loader has to match the machine's GPU driver, so it is kept in a
+# separate directory: AppRun only uses it when the host has no loader at all.
+VULKAN_LOADER="$(ldconfig -p | awk '$1 == "libvulkan.so.1" { print $4 ; exit }')"
+if [ -n "$VULKAN_LOADER" ] && [ -f "$VULKAN_LOADER" ] ; then
+    bundle_lib "$VULKAN_LOADER" "$APPDIR/usr/lib/vulkan"
+fi
+
+# AppRun: start the app against the bundled libraries. Written as a script so
+# LD_LIBRARY_PATH is set before the binary runs, which a symlink cannot do.
+cat > "$APPDIR/AppRun" <<'APPRUN'
+#!/bin/sh
+# Point the dynamic loader at the libraries inside the AppImage. The C library
+# and the graphics drivers stay on the host.
+HERE="$(dirname "$(readlink -f "$0")")"
+
+LIBPATH="$HERE/usr/lib"
+# A machine with GPU drivers ships a Vulkan loader that matches them, so the
+# bundled copy is only a fallback for hosts without one.
+if [ ! -e /usr/lib/x86_64-linux-gnu/libvulkan.so.1 ] \
+   && [ ! -e /usr/lib64/libvulkan.so.1 ] \
+   && [ ! -e /usr/lib/libvulkan.so.1 ] ; then
+    LIBPATH="$LIBPATH:$HERE/usr/lib/vulkan"
+fi
+
+export LD_LIBRARY_PATH="$LIBPATH${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+exec "$HERE/usr/bin/rustex" "$@"
+APPRUN
+chmod +x "$APPDIR/AppRun"
+
 APPIMAGE_TOOL="$TOOL_DIR/appimagetool-x86_64.AppImage"
 curl -fsSL -o "$APPIMAGE_TOOL" \
     "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
