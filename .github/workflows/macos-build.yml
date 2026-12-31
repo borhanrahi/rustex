@@ -1,0 +1,63 @@
+name: macOS build
+
+# Called by release.yml with the macOS runner label to use. The hosted macOS
+# ARM64 pools are shared and often out of capacity ("Waiting for a runner to
+# pick up this job"), so the release asks for one pool and retries the build
+# on another one when that job fails or is cancelled.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version stamped into the bundle
+        required: true
+        type: string
+      runner:
+        description: macOS runner label to build on
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  # For the build provenance attestation the release job publishes.
+  id-token: write
+  attestations: write
+
+jobs:
+  macos:
+    runs-on: ${{ inputs.runner }}
+    # A build takes about ten minutes; a hung runner must not hold the release
+    # for hours.
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Set app version
+        run: |
+          version="${{ inputs.version }}"
+          perl -pi -e "s/^version = \".*\"/version = \"$version\"/" Cargo.toml
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build release
+        run: cargo build --release -p rustex
+
+      # .app bundle inside a .dmg (drag to Applications to install, move to
+      # Trash to uninstall).
+      - name: Build macOS app and dmg
+        run: bash packaging/macos/bundle.sh "$APP_VERSION" target/release/rustex dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          # Named after the pool so a retry on another runner cannot clash with
+          # an artifact from the attempt that failed.
+          name: macos-arm64-${{ inputs.runner }}
+          path: dist/RustEx-*-macos-arm64.dmg
+
+      - name: Attest the release files
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/*

@@ -178,49 +178,35 @@ jobs:
         with:
           subject-path: dist/*
 
+  # The hosted macOS ARM64 pools are shared and regularly out of capacity
+  # ("Waiting for a runner to pick up this job..."), and a job that stays
+  # queued too long is cancelled. Build on macos-15 and, when that job fails
+  # or is cancelled, try the other pool automatically instead of waiting for
+  # someone to restart it by hand.
   macos:
     needs: version
     if: vars.RELEASE_BUILD == 'true' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
-    # Pinned on purpose: macos-latest maps to the newest ARM64 pool, which
-    # queues for a long time. macos-15 is ARM64 too, just a less busy pool.
-    runs-on: macos-15
-    steps:
-      - uses: actions/checkout@v7
+    uses: ./.github/workflows/macos-build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      runner: macos-15
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache cargo
-        uses: Swatinem/rust-cache@v2
-
-      - name: Set app version
-        run: |
-          version="${{ needs.version.outputs.version }}"
-          perl -pi -e "s/^version = \".*\"/version = \"$version\"/" Cargo.toml
-          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
-
-      - name: Build release
-        run: cargo build --release -p rustex
-
-      # .app bundle inside a .dmg (drag to Applications to install, move to
-      # Trash to uninstall).
-      - name: Build macOS app and dmg
-        run: bash packaging/macos/bundle.sh "$APP_VERSION" target/release/rustex dist
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: macos-arm64
-          path: dist/RustEx-*-macos-arm64.dmg
-
-      - name: Attest the release files
-        uses: actions/attest-build-provenance@v4
-        with:
-          subject-path: dist/*
+  macos-fallback:
+    needs: [version, macos]
+    if: >-
+      always() &&
+      (needs.macos.result == 'failure' || needs.macos.result == 'cancelled') &&
+      (vars.RELEASE_BUILD == 'true' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/'))
+    uses: ./.github/workflows/macos-build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      runner: macos-14
 
   publish:
     # A flaky platform runner (or a cancelled job) must not throw away the
     # builds that did finish: publish whatever the other jobs produced.
     if: always() && needs.version.result == 'success' && (vars.RELEASE_BUILD == 'true' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/'))
-    needs: [version, windows, linux, macos]
+    needs: [version, windows, linux, macos, macos-fallback]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
