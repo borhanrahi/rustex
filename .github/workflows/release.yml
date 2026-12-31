@@ -204,9 +204,11 @@ jobs:
 
   publish:
     # A flaky platform runner (or a cancelled job) must not throw away the
-    # builds that did finish: publish whatever the other jobs produced.
+    # builds that did finish: publish whatever the other jobs produced. macOS
+    # is not waited for here: that queue can take hours, so its dmg is added to
+    # the same release by publish-macos below.
     if: always() && needs.version.result == 'success' && (vars.RELEASE_BUILD == 'true' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/'))
-    needs: [version, windows, linux, macos, macos-fallback]
+    needs: [version, windows, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -232,7 +234,6 @@ jobs:
         run: |
           missing=""
           ls dist/RustEx-Setup-*.exe >/dev/null 2>&1 || missing="$missing windows"
-          ls dist/RustEx-*macos*.dmg >/dev/null 2>&1 || missing="$missing macos"
           ls dist/RustEx-*x86_64.AppImage >/dev/null 2>&1 || missing="$missing linux"
           if [ -n "$missing" ]; then
             echo "::warning::Missing artifacts for:$missing - re-run those jobs, then publish again (it replaces the files)."
@@ -277,3 +278,49 @@ jobs:
               gh release delete "$tag" --yes --cleanup-tag
             fi
           done < old-releases.txt
+
+  # The macOS dmg joins the release whenever its build finally gets a runner,
+  # and the checksum file is rewritten to cover the whole release again.
+  publish-macos:
+    needs: [version, macos, macos-fallback]
+    if: always() && needs.version.result == 'success' && (vars.RELEASE_BUILD == 'true' || github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Read app version
+        run: echo "APP_VERSION=${{ needs.version.outputs.version }}" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish the macOS dmg
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          shopt -s nullglob
+          dmgs=(dist/RustEx-*macos*.dmg)
+          if [ ${#dmgs[@]} -eq 0 ]; then
+            echo "No macOS build arrived; nothing to add."
+            exit 0
+          fi
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v${APP_VERSION}"
+          fi
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${dmgs[@]}" --clobber
+          else
+            gh release create "$TAG" "${dmgs[@]}" --generate-notes --target "$GITHUB_SHA"
+          fi
+          # The checksum list published with the rest of the release has no
+          # dmg line yet: download what is on the release and rewrite it.
+          rm -rf all ; mkdir -p all
+          gh release download "$TAG" --dir all --clobber
+          rm -f all/SHA256SUMS.txt
+          ( cd all && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt )
+          gh release upload "$TAG" all/SHA256SUMS.txt --clobber
